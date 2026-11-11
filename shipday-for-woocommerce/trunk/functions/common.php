@@ -56,8 +56,35 @@ function get_shipday_webhook_enabled() {
 }
 
 function get_shipday_order_manager() {
-	$key = get_option('wc_settings_tab_shipday_order_manage');
+	$key = get_option('wc_settings_tab_shipday_order_manage', 'admin_manage');
 	return shipday_handle_null($key);
+}
+
+/** Detect Dokan parent orders through WooCommerce so HPOS is supported. */
+function shipday_dokan_has_suborders( $order ) {
+	if ( wc_string_to_bool( $order->get_meta( 'has_sub_order', true ) ) ) {
+		return true;
+	}
+
+	return ! empty( wc_get_orders( array(
+		'parent' => $order->get_id(),
+		'type'   => 'shop_order',
+		'limit'  => 1,
+		'return' => 'ids',
+	) ) );
+}
+
+/** Select the order level to send, without changing Dokan's accounting orders. */
+function shipday_should_skip_dokan_order( $order ) {
+	if ( ! $order ) {
+		return true;
+	}
+
+	if ( 'admin_manage' === get_shipday_order_manager() ) {
+		return $order->get_parent_id() > 0;
+	}
+
+	return shipday_dokan_has_suborders( $order );
 }
 
 function remove_emoji($string)

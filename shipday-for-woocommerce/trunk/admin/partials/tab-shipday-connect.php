@@ -104,9 +104,9 @@ $manage_order = get_option('wc_settings_tab_shipday_order_manage', 'admin_manage
             <div class="shipday-toggle-row__text">
               <div class="shipday-toggle-row__title">
                 Manage order
-                <span class="shipday-tooltip" tabindex="0" aria-label="Each store/location manages its own orders in Shipday.">
+                <span class="shipday-tooltip" tabindex="0" aria-label="Admin sends one parent order with all vendors' items. Vendor sends separate orders for each vendor.">
                   <span class="shipday-tooltip__icon">i</span>
-                  <span class="shipday-tooltip__text">Two options-<br>Admin: manages all orders in Shipday, <br>Vendor: manges individual store orders in Shipday.</span>
+                  <span class="shipday-tooltip__text">Admin: sends one parent order with all vendors' items to the admin's Shipday account, using the main store's pickup address.<br>Vendor: sends each vendor's order to their own Shipday account, using their store's pickup address.</span>
                 </span>
               </div>
               <div class="shipday-toggle-row__description">Choose who manages orders in Shipday</div>
