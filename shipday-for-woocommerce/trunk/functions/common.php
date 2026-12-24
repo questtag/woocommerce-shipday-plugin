@@ -50,6 +50,24 @@ function get_shipday_pickup_enabled() {
 	return shipday_handle_null($key) == 'yes';
 }
 
+/**
+ * Returns the order type meta chosen at checkout, or null when there is none.
+ * Marketplace suborders do not carry it, so it is then read from their parent order.
+ * The keys and their precedence over the shipping method match the Shipday integration service.
+ */
+function shipday_get_order_type_meta( $order ) {
+	while ( $order instanceof WC_Order ) {
+		foreach ( array( '_shipday_order_type', 'delivery_type', 'order_type' ) as $key ) {
+			$value = $order->get_meta( $key );
+			if ( is_string( $value ) && '' !== $value ) {
+				return array( 'key' => $key, 'value' => $value );
+			}
+		}
+		$order = $order->get_parent_id() ? wc_get_order( $order->get_parent_id() ) : null;
+	}
+	return null;
+}
+
 function get_shipday_webhook_enabled() {
 	$key = get_option('wc_settings_tab_shipday_enable_webhook');
 	return shipday_handle_null($key) == 'yes';

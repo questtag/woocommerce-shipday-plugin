@@ -62,7 +62,7 @@ class _CorePayload
                 'transaction_id' => $this->order->get_transaction_id(),
                 'date_paid' => $this->order->get_date_paid(),
                 'date_completed' => $this->order->get_date_completed(),
-                'meta_data' => $this->order->get_meta_data(),
+                'meta_data' => $this->get_meta_data(),
                 'line_items' => $this->get_order_items(),
                 'time_zone' => $this->get_timezone(),
                 'uuid'      => $this->get_uuid()
@@ -72,6 +72,17 @@ class _CorePayload
             shipday_logger('INFO', ': Base order payload failed. '.$e->getMessage());
         }
         return null;
+    }
+
+    // Suborders are sent with the order type chosen on their parent order.
+    function get_meta_data() : array
+    {
+        $meta_data = $this->order->get_meta_data();
+        $order_type = $this->order->get_parent_id() ? shipday_get_order_type_meta($this->order) : null;
+        if ($order_type !== null && $this->order->get_meta($order_type['key']) !== $order_type['value']) {
+            $meta_data[] = ['id' => 0, 'key' => $order_type['key'], 'value' => $order_type['value']];
+        }
+        return $meta_data;
     }
 
     function get_order_items() : array

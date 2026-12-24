@@ -150,6 +150,13 @@ class Woocommerce_Core_Shipday {
     }
 
     function is_pickup_order() {
+        // The customer's choice at checkout wins over the WooCommerce shipping method.
+        $order_type = shipday_get_order_type_meta($this->order);
+        if ($order_type !== null) {
+            if (stripos($order_type['value'], 'pickup') !== false) return true;
+            if (stripos($order_type['value'], 'delivery') !== false) return false;
+        }
+
         $shipping_methods = $this->order->get_shipping_methods();
         $is_pickup = false;
         foreach ($shipping_methods as $shipping_method) {

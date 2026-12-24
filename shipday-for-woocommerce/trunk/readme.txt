@@ -6,7 +6,7 @@ Tested up to: 7.0
 WC requires at least: 7.0.0
 WC tested up to: 9.8.2
 Requires PHP: 7.4
-Stable tag: 2.4.2
+Stable tag: 2.4.3
 License: GPLv2 or later
 
 Shipday adds local delivery and pickup workflows, dispatch sync, and checkout date/time selection to WooCommerce.
@@ -112,6 +112,11 @@ You can install shipday plugin directly from wordpress plugin repository or manu
 
 
 == Changelog ==
+
+= 2.4.3 =
+* Fix delivery fee being charged on pickup orders.
+* Fix pickup orders from Dokan vendors syncing to Shipday as deliveries.
+* Send admin-managed Dokan orders to Shipday as a single order.
 
 = 2.4.2 =
 * Add configurable order preparation time to checkout time slot availability.
