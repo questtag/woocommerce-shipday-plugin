@@ -37,6 +37,7 @@
         '[autocomplete="billing country"]'
     ].join(', ');
 
+    var CLASSIC_ORDER_TYPE_SELECTOR = '#shipday_order_type_field';
     var DATETIME_SELECTORS = [
         '#shipday_delivery_date_datepicker',
         '[name="shipday_delivery_date_field"]',
@@ -59,6 +60,7 @@
     var debounceTimer;
     var loggedEvents = {};
     var lastObservedDeliveryAddress = '';
+    var lastObservedPickup = false;
     var lastDrawnAddress = '';
     var pendingAddress = '';
 
@@ -169,6 +171,50 @@
         if (!parts.length) parts = getBlockAddressParts('billing');
         if (!parts.length) parts = getAddressParts('billing');
         return parts.join(', ');
+    }
+
+    // ── Order type ─────────────────────────────────────────────────────────────
+
+    function isPickupMethod(methodId) {
+        return /^(legacy_local_pickup|local_pickup|pickup_location)(:|$)/.test(methodId || '');
+    }
+
+    function getBlockCartData() {
+        try {
+            return wp.data.select(wc.wcBlocksData.CART_STORE_KEY).getCartData() || null;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    // Mirrors Shipday_Delivery_Fee::is_pickup_order().
+    function isPickupOrder() {
+        var classicType = val(CLASSIC_ORDER_TYPE_SELECTOR);
+        if (classicType) {
+            return classicType === 'Pickup';
+        }
+
+        var methods = [];
+        if (document.querySelector('.wc-block-checkout')) {
+            var cart = getBlockCartData();
+            if (!cart) {
+                return false;
+            }
+            var settings = (cart.extensions && cart.extensions.shipday_woo_delivery) || {};
+            if (settings.shipday_order_type === 'Pickup') {
+                return true;
+            }
+            (cart.shippingRates || []).forEach(function (shippingPackage) {
+                (shippingPackage.shipping_rates || []).forEach(function (rate) {
+                    if (rate.selected) methods.push(rate.method_id);
+                });
+            });
+        } else {
+            $('input[name^="shipping_method"]:checked, input[name^="shipping_method"][type="hidden"], select[name^="shipping_method"]').each(function () {
+                methods.push($(this).val());
+            });
+        }
+        return methods.length > 0 && methods.every(isPickupMethod);
     }
 
     // ── Map container ──────────────────────────────────────────────────────────
@@ -398,16 +444,25 @@
         }
     }
 
+    function clearRoute() {
+        pendingAddress = '';
+        lastDrawnAddress = '';
+        clearRenderedRoute();
+        setMapVisible(false);
+    }
+
     function fetchDeliveryFee(triggerUpdate) {
+        if (isPickupOrder()) {
+            clearRoute();
+            return;
+        }
+
         var deliveryAddress = buildDeliveryAddress();
         if (!deliveryAddress) {
             logOnce('empty-delivery-address', 'warning', 'Delivery address is empty, clearing the resolved delivery fee.', {
                 isBlockCheckout: !!document.querySelector('.wc-block-checkout')
             });
-            pendingAddress = '';
-            lastDrawnAddress = '';
-            clearRenderedRoute();
-            setMapVisible(false);
+            clearRoute();
         }
 
         if (shipdayFeeData.mapsEnabled && deliveryAddress) {
@@ -417,16 +472,21 @@
         var deliveryDate = val('#shipday_delivery_date_datepicker') || val('[name="shipday_delivery_date_field"]');
         var deliveryTime = val('#shipday_delivery_time_field')      || val('[name="shipday_delivery_time_field"]');
 
+        var data = {
+            action:          'shipday_get_delivery_fee',
+            nonce:           shipdayFeeData.nonce,
+            deliveryAddress: deliveryAddress,
+            deliveryDate:    deliveryDate,
+            deliveryTime:    deliveryTime
+        };
+        if ($(CLASSIC_ORDER_TYPE_SELECTOR).length) {
+            data.shipday_order_type_field = val(CLASSIC_ORDER_TYPE_SELECTOR);
+        }
+
         $.ajax({
             url:    shipdayFeeData.ajaxUrl,
             method: 'POST',
-            data: {
-                action:          'shipday_get_delivery_fee',
-                nonce:           shipdayFeeData.nonce,
-                deliveryAddress: deliveryAddress,
-                deliveryDate:    deliveryDate,
-                deliveryTime:    deliveryTime
-            },
+            data:   data,
             success: function (response) {
                 logOnce('delivery-fee-fetched', 'info', 'Delivery fee AJAX request completed.', {
                     hasResponse: !!response,
@@ -434,6 +494,12 @@
                 });
 
                 if (response.success && triggerUpdate) {
+                    refreshOrderSummary();
+                }
+            },
+            error: function () {
+                // The server can still quote from the customer address, so keep the totals in step.
+                if (triggerUpdate) {
                     refreshOrderSummary();
                 }
             }
@@ -458,6 +524,32 @@
             });
         }
         scheduleFetch(true);
+    }
+
+    // Block checkout: the cart store only changes after the server has saved the new order
+    // type and recalculated, so Pickup totals are already right and only Delivery needs a quote.
+    function maybeHandleBlockOrderTypeChange() {
+        var pickup = isPickupOrder();
+        if (pickup === lastObservedPickup) {
+            return;
+        }
+        lastObservedPickup = pickup;
+        if (pickup) {
+            clearTimeout(debounceTimer);
+            clearRoute();
+        } else {
+            scheduleFetch(true);
+        }
+    }
+
+    function handleClassicOrderTypeChange() {
+        clearTimeout(debounceTimer);
+        if (isPickupOrder()) {
+            clearRoute();
+            $('body').trigger('update_checkout');
+        } else {
+            fetchDeliveryFee(true); // Refreshes the totals once the fee is quoted.
+        }
     }
 
     // ── Bootstrap ──────────────────────────────────────────────────────────────
@@ -485,8 +577,16 @@
         $('body').on('country_to_state_changed', function () { scheduleFetch(true); });
         $(document).on('change', DATETIME_SELECTORS, function () { scheduleFetch(true); });
 
+        $(document).on('change', CLASSIC_ORDER_TYPE_SELECTOR, handleClassicOrderTypeChange);
+
         if (window.wp && wp.data && typeof wp.data.subscribe === 'function' && window.wc && wc.wcBlocksData) {
-            wp.data.subscribe(maybeHandleDeliveryAddressChange);
+            lastObservedPickup = isPickupOrder();
+            wp.data.subscribe(function () {
+                maybeHandleDeliveryAddressChange();
+                if (document.querySelector('.wc-block-checkout')) {
+                    maybeHandleBlockOrderTypeChange();
+                }
+            });
         }
 
         if (window.MutationObserver) {

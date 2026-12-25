@@ -46,16 +46,25 @@ class Shipday_Order_Management {
     }
 
     public static function handle_cancel( $order_id) {
+        if ( is_plugin_active( 'dokan-lite/dokan.php' ) && shipday_should_skip_dokan_order( wc_get_order( $order_id ) ) ) {
+            return;
+        }
+
         shipday_logger('info', $order_id.': Shipday Order Management Process cancelled order');
         self::unregister_as_posted($order_id);
-        $woo = new Woo_Payload($order_id);
-        $payload = $woo->getPayload();
+        $order_payload = is_plugin_active( 'dokan-lite/dokan.php' ) && 'vendor_manage' === get_shipday_order_manager()
+            ? new Dokan_Payload( $order_id )
+            : new Woo_Payload( $order_id );
+        $payload = $order_payload->getPayload();
         $payload['event'] = 'cancelled';
         shipday_logger('info', 'Sending woo cancel payload. '.$payload['message']);
         send_cancel_payload($payload);
     }
 
 	public static function process_and_send($order_id) {
+        if ( is_plugin_active( 'dokan-lite/dokan.php' ) && shipday_should_skip_dokan_order( wc_get_order( $order_id ) ) ) {
+            return;
+        }
 
         try {
             //if (get_shipday_webhook_enabled()) {
@@ -77,7 +86,9 @@ class Shipday_Order_Management {
         self::register_as_posted($order_id);
         shipday_logger('info', $order_id.': Shipday Order Management Process started');
 		if ( is_plugin_active( 'dokan-lite/dokan.php' ) )
-            $order_data_object = new Dokan_Order_Shipday( $order_id ) ;
+            $order_data_object = 'admin_manage' === get_shipday_order_manager()
+                ? new Woo_Order_Shipday( $order_id )
+                : new Dokan_Order_Shipday( $order_id );
 		elseif ( is_plugin_active( 'wc-multivendor-marketplace/wc-multivendor-marketplace.php' ) )
 			$order_data_object = new WCFM_Order_Shipday( $order_id ) ;
         elseif (is_plugin_active('food-store/food-store.php')){
@@ -132,8 +143,16 @@ class Shipday_Order_Management {
 
     public static function send_payload($order_id) {
         if ( is_plugin_active( 'dokan-lite/dokan.php' )) {
-            $dokan = new Dokan_Payload($order_id);
-            $payload = $dokan->getPayload();
+            if ( shipday_should_skip_dokan_order( wc_get_order( $order_id ) ) ) {
+                return;
+            }
+
+            // Admin fulfillment uses one normal WooCommerce payload containing
+            // the parent's full item list and the main store's pickup address.
+            $order_payload = 'admin_manage' === get_shipday_order_manager()
+                ? new Woo_Payload( $order_id )
+                : new Dokan_Payload( $order_id );
+            $payload = $order_payload->getPayload();
             send_single_vendor_payload($payload);
             shipday_logger('info', 'Sent dokan payload. '.$payload['message']);
         }

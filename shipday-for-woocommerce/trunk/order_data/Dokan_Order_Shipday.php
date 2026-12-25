@@ -9,14 +9,10 @@ require_once dirname( __DIR__ ) . '/date-modifiers/order_delivery_date.php';
 class Dokan_Order_Shipday extends Woo_Order_Shipday {
 	protected $order, $vendor_id;
 
-    private $prevent_flag;
 	function __construct($post) {
         shipday_logger('info', 'Constructing Dokan order from order id '.$post);
-        if ($this->has_suborders($post)) {
-            $this->prevent_flag = true;
-        } else {
-            $this->prevent_flag = false;
-            $this->order = wc_get_order($post);
+        $this->order = wc_get_order($post);
+        if ( ! $this->has_suborders($post) ) {
             $this->vendor_id   = dokan_get_seller_id_by_order( $this->order );
         }
     }
@@ -50,12 +46,8 @@ class Dokan_Order_Shipday extends Woo_Order_Shipday {
 	}
 
 	public function has_suborders($post) {
-		return (bool) get_children(
-			array(
-				'post_parent' => $post,
-				'post_type'   => 'shop_order',
-			)
-		);
+		$order = wc_get_order( $post );
+		return $order && shipday_dokan_has_suborders( $order );
 	}
 	public function get_vendor_info() {
 		$vendor = new \WeDevs\Dokan\Vendor\Vendor($this->vendor_id);
@@ -81,7 +73,7 @@ class Dokan_Order_Shipday extends Woo_Order_Shipday {
 	}
 
     public function prevent_order_sync() {
-        return $this->prevent_flag | parent::prevent_order_sync();
+        return shipday_should_skip_dokan_order( $this->order ) || parent::prevent_order_sync();
     }
     
     private function get_dokan_pickup_payload(): array {

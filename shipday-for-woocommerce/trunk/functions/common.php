@@ -50,14 +50,59 @@ function get_shipday_pickup_enabled() {
 	return shipday_handle_null($key) == 'yes';
 }
 
+/**
+ * Returns the order type meta chosen at checkout, or null when there is none.
+ * Marketplace suborders do not carry it, so it is then read from their parent order.
+ * The keys and their precedence over the shipping method match the Shipday integration service.
+ */
+function shipday_get_order_type_meta( $order ) {
+	while ( $order instanceof WC_Order ) {
+		foreach ( array( '_shipday_order_type', 'delivery_type', 'order_type' ) as $key ) {
+			$value = $order->get_meta( $key );
+			if ( is_string( $value ) && '' !== $value ) {
+				return array( 'key' => $key, 'value' => $value );
+			}
+		}
+		$order = $order->get_parent_id() ? wc_get_order( $order->get_parent_id() ) : null;
+	}
+	return null;
+}
+
 function get_shipday_webhook_enabled() {
 	$key = get_option('wc_settings_tab_shipday_enable_webhook');
 	return shipday_handle_null($key) == 'yes';
 }
 
 function get_shipday_order_manager() {
-	$key = get_option('wc_settings_tab_shipday_order_manage');
+	$key = get_option('wc_settings_tab_shipday_order_manage', 'admin_manage');
 	return shipday_handle_null($key);
+}
+
+/** Detect Dokan parent orders through WooCommerce so HPOS is supported. */
+function shipday_dokan_has_suborders( $order ) {
+	if ( wc_string_to_bool( $order->get_meta( 'has_sub_order', true ) ) ) {
+		return true;
+	}
+
+	return ! empty( wc_get_orders( array(
+		'parent' => $order->get_id(),
+		'type'   => 'shop_order',
+		'limit'  => 1,
+		'return' => 'ids',
+	) ) );
+}
+
+/** Select the order level to send, without changing Dokan's accounting orders. */
+function shipday_should_skip_dokan_order( $order ) {
+	if ( ! $order ) {
+		return true;
+	}
+
+	if ( 'admin_manage' === get_shipday_order_manager() ) {
+		return $order->get_parent_id() > 0;
+	}
+
+	return shipday_dokan_has_suborders( $order );
 }
 
 function remove_emoji($string)

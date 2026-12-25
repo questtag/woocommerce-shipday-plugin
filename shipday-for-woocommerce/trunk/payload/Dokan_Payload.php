@@ -17,8 +17,8 @@ class Dokan_Payload extends _CorePayload
     {
         shipday_logger('info', 'Constructing Dokan order from order id '.$order_id);
         $this->order = wc_get_order($order_id);
-        $has_suborders = $this->has_suborders($order_id);
-        if(!$has_suborders)
+        $this->has_suborders = $this->has_suborders($order_id);
+        if(!$this->has_suborders)
             $this->vendor_id = dokan_get_seller_id_by_order( $this->order );
     }
 
@@ -54,17 +54,13 @@ class Dokan_Payload extends _CorePayload
 
     public function has_suborders($post): bool
     {
-        return (bool) get_children(
-            array(
-                'post_parent' => $post,
-                'post_type'   => 'shop_order',
-            )
-        );
+        $order = wc_get_order( $post );
+        return $order && shipday_dokan_has_suborders( $order );
     }
 
     public function prevent_order_sync()
     {
-        return $this->has_suborders || parent::prevent_order_sync();
+        return shipday_should_skip_dokan_order( $this->order ) || parent::prevent_order_sync();
     }
 
     public function get_vendor_info() {

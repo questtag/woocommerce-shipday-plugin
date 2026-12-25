@@ -6,7 +6,7 @@ class Shipday_Delivery_Fee {
 
 	const META_KEY         = '_shipday_delivery_fee';
 	const AVAILABILITY_URL = 'https://api.shipday.com/on-demand/availability';
-	const SESSION_KEY      = 'shipday_delivery_fee';
+	const QUOTE_PREFIX     = 'shipday_fee_quote_';
 	const CACHE_TTL        = 300; // 5 minutes
 
 	private static $hpos = false;
@@ -87,6 +87,60 @@ class Shipday_Delivery_Fee {
 		return implode( ', ', $parts );
 	}
 
+	// The quote lives in its own transient rather than the WC session: WC saves the session as
+	// one blob, so a slow quote request would overwrite an order type chosen in the meantime.
+	private static function get_quote_key(): string {
+		return WC()->session ? self::QUOTE_PREFIX . md5( (string) WC()->session->get_customer_id() ) : '';
+	}
+
+	// Order type posted by the classic checkout, or null when this is not a classic checkout request.
+	private static function get_posted_order_type() {
+		// phpcs:disable WordPress.Security.NonceVerification.Missing -- Verified by WooCommerce or ajax_get_fee().
+		$posted = $_POST; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+		if ( isset( $_POST['post_data'] ) && is_string( $_POST['post_data'] ) ) {
+			// update_order_review sends the checkout form as a serialized string.
+			parse_str( wp_unslash( $_POST['post_data'] ), $posted ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		}
+		// phpcs:enable WordPress.Security.NonceVerification.Missing
+
+		$order_type = $posted['shipday_order_type_field'] ?? null;
+		return is_string( $order_type ) ? sanitize_text_field( wp_unslash( $order_type ) ) : null;
+	}
+
+	private static function is_pickup_order(): bool {
+		$posted_type = self::get_posted_order_type();
+		if ( 'Pickup' === $posted_type ) {
+			return true;
+		}
+		if ( 'Delivery' === $posted_type ) {
+			// Classic checkout hides the WooCommerce shipping methods while this feature is on,
+			// so the customer's explicit choice wins over a method they cannot see.
+			return false;
+		}
+
+		if ( ! WC()->session ) {
+			return false;
+		}
+		if ( null === $posted_type && 'Pickup' === WC()->session->get( 'shipday_order_type' ) ) {
+			return true;
+		}
+
+		$chosen = array_filter( (array) WC()->session->get( 'chosen_shipping_methods', [] ), 'is_string' );
+		if ( empty( $chosen ) ) {
+			return false;
+		}
+
+		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce core filter.
+		$pickup_methods   = (array) apply_filters( 'woocommerce_local_pickup_methods', [ 'legacy_local_pickup', 'local_pickup' ] );
+		$pickup_methods[] = 'pickup_location'; // Block checkout pickup locations.
+		foreach ( $chosen as $rate_id ) {
+			if ( ! in_array( current( explode( ':', $rate_id ) ), $pickup_methods, true ) ) {
+				return false; // At least one package is being delivered.
+			}
+		}
+		return true;
+	}
+
 	// Calls the Shipday availability API and returns ['fee' => float, 'raw' => array|null].
 	// Results are cached in a transient for CACHE_TTL seconds.
 	// Returns fee 0 on any error so the fee line is hidden rather than showing a hardcoded fallback.
@@ -155,14 +209,15 @@ class Shipday_Delivery_Fee {
 	}
 
 	// Determines the fee to charge.
-	// Priority: WC session (set by JS AJAX call) → server-side API call via WC()->customer.
+	// Priority: stored quote (set by JS AJAX call) → server-side API call via WC()->customer.
 	// Returns 0 when no address has been entered yet (fee should not show).
 	private static function resolve_fee(): float {
-		// 1. Session value set by the JS AJAX call (includes date/time if provided).
-		if ( WC()->session ) {
-			$session_fee = WC()->session->get( self::SESSION_KEY );
-			if ( $session_fee !== null ) {
-				return (float) $session_fee;
+		// 1. Quote stored by the JS AJAX call (includes date/time if provided).
+		$quote_key = self::get_quote_key();
+		if ( $quote_key ) {
+			$quoted_fee = get_transient( $quote_key );
+			if ( $quoted_fee !== false ) {
+				return (float) $quoted_fee;
 			}
 		}
 
@@ -206,7 +261,7 @@ class Shipday_Delivery_Fee {
 			'shipday-delivery-fee',
 			plugin_dir_url( WC_SHIPDAY_FILE ) . 'shipday-delivery-fee/checkout-fee.js',
 			$checkout_script_dependencies,
-			'1.0.5',
+			'1.0.6',
 			true
 		);
 		wp_localize_script( 'shipday-delivery-fee', 'shipdayFeeData', [
@@ -288,7 +343,7 @@ class Shipday_Delivery_Fee {
 	}
 
 	// WP AJAX handler: called by JS when the customer changes their address or date/time.
-	// Calls the API, sets the WC session for the next cart calculation, and returns
+	// Calls the API, stores the quote for the next cart calculation, and returns
 	// the full request + response for browser console logging.
 	public static function ajax_get_fee() {
 		check_ajax_referer( 'shipday_delivery_fee_nonce', 'nonce' );
@@ -298,6 +353,10 @@ class Shipday_Delivery_Fee {
 		$delivery_date    = isset( $_POST['deliveryDate'] )    ? sanitize_text_field( wp_unslash( $_POST['deliveryDate'] ) )    : '';
 		$delivery_time    = isset( $_POST['deliveryTime'] )    ? sanitize_text_field( wp_unslash( $_POST['deliveryTime'] ) )    : '';
 		// phpcs:enable WordPress.Security.NonceVerification.Missing
+
+		if ( self::is_pickup_order() ) {
+			wp_send_json_success( [ 'request' => null, 'response' => null, 'fee' => 0 ] );
+		}
 
 		$pickup_address = self::get_pickup_address();
 		$api_key        = get_shipday_api_key();
@@ -333,9 +392,10 @@ class Shipday_Delivery_Fee {
 			$response_body = $result['raw'];
 		}
 
-		// Persist in WC session so the next woocommerce_cart_calculate_fees call picks it up.
-		if ( WC()->session ) {
-			WC()->session->set( self::SESSION_KEY, $fee );
+		// Persist so the next woocommerce_cart_calculate_fees call picks it up.
+		$quote_key = self::get_quote_key();
+		if ( $quote_key ) {
+			set_transient( $quote_key, $fee, DAY_IN_SECONDS );
 		}
 
 		wp_send_json_success( [
@@ -379,6 +439,15 @@ class Shipday_Delivery_Fee {
 			return;
 		}
 		if ( ! is_checkout() && ! self::is_store_api_request() ) {
+			return;
+		}
+
+		if ( self::is_pickup_order() ) {
+			// Drop the quote: the address may change before the customer returns to Delivery.
+			$quote_key = self::get_quote_key();
+			if ( $quote_key ) {
+				delete_transient( $quote_key );
+			}
 			return;
 		}
 
@@ -436,6 +505,15 @@ class Shipday_Delivery_Fee {
 	private static function persist_meta( $order, $order_id ) {
 		$amount = self::resolve_saved_fee( $order );
 		if ( $amount <= 0 ) {
+			// A retried checkout reuses the order, which may hold a fee from an earlier attempt.
+			if ( self::$hpos ) {
+				if ( $order->meta_exists( self::META_KEY ) ) {
+					$order->delete_meta_data( self::META_KEY );
+					$order->save();
+				}
+			} else {
+				delete_post_meta( $order_id, self::META_KEY );
+			}
 			return;
 		}
 		if ( self::$hpos ) {
