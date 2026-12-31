@@ -74,12 +74,12 @@ class WCFM_Payload extends _CorePayload
     }
 
     function get_vendor_info($store_id) : array {
-        $store_user    = wcfmmp_get_store( $store_id );
-
-        if ($this->is_admin_store($store_user)) {
+        // Check first: wcfmmp_get_store() returns the logged-in user's store for an empty ID.
+        if ($this->is_admin_store($store_id)) {
             shipday_logger('INFO', 'is admin store: '.$store_id);
             return _CorePayload::get_restaurant_info();
         }
+        $store_user    = wcfmmp_get_store( $store_id );
         shipday_logger('INFO', 'vendor store address : '.json_encode($store_user->get_address()));
         return [
             'store_name' => $store_user->get_shop_name(),
@@ -114,27 +114,21 @@ class WCFM_Payload extends _CorePayload
     {
         $address = $store_user->get_address();
         return [
-            'street_1' => $address['street_1'],
-            'street_2' => $address['street_2'],
-            'city'     => $address['city'],
-            'zip'      => $address['zip'],
-            'state'    => $address['state'],
-            'country'  => $address['country'],
+            'street_1' => $address['street_1'] ?? '',
+            'street_2' => $address['street_2'] ?? '',
+            'city'     => $address['city'] ?? '',
+            'zip'      => $address['zip'] ?? '',
+            'state'    => $address['state'] ?? '',
+            'country'  => $address['country'] ?? '',
         ];
     }
 
-    function is_admin_store($vendor_shop) {
-        $store_name = $vendor_shop->get_shop_name();
-        if ($vendor_shop->get_id() == 0 && empty($store_name) ) {
-            return true;
-        }
-        return false;
+    function is_admin_store($store_id) {
+        return shipday_is_wcfm_admin_store($store_id);
     }
 
     function get_wcfm_api_key($store_id) {
-        if (get_shipday_order_manager() == 'admin_manage' || $this->is_admin_store($store_id)) return get_shipday_api_key();
-        $vendor_data = get_user_meta( $store_id, 'wcfmmp_profile_settings', true );
-        return shipday_handle_null($vendor_data['shipday']['api_key']);
+        return shipday_get_wcfm_api_key($store_id);
     }
 
 

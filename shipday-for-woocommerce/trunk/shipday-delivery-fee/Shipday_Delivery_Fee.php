@@ -109,20 +109,16 @@ class Shipday_Delivery_Fee {
 
 	private static function is_pickup_order(): bool {
 		$posted_type = self::get_posted_order_type();
-		if ( 'Pickup' === $posted_type ) {
-			return true;
-		}
-		if ( 'Delivery' === $posted_type ) {
-			// Classic checkout hides the WooCommerce shipping methods while this feature is on,
-			// so the customer's explicit choice wins over a method they cannot see.
-			return false;
-		}
+		$order_type  = $posted_type ?? ( WC()->session ? WC()->session->get( 'shipday_order_type' ) : null );
 
-		if ( ! WC()->session ) {
-			return false;
-		}
-		if ( null === $posted_type && 'Pickup' === WC()->session->get( 'shipday_order_type' ) ) {
+		// The customer's explicit choice wins over the WooCommerce shipping method. WooCommerce can
+		// keep a pickup rate selected for a delivery: classic checkout hides the methods while this
+		// feature is on, and block checkout keeps it when the store has no other shipping rate.
+		if ( 'Pickup' === $order_type ) {
 			return true;
+		}
+		if ( 'Delivery' === $order_type || ! WC()->session ) {
+			return false;
 		}
 
 		$chosen = array_filter( (array) WC()->session->get( 'chosen_shipping_methods', [] ), 'is_string' );
@@ -261,7 +257,7 @@ class Shipday_Delivery_Fee {
 			'shipday-delivery-fee',
 			plugin_dir_url( WC_SHIPDAY_FILE ) . 'shipday-delivery-fee/checkout-fee.js',
 			$checkout_script_dependencies,
-			'1.0.6',
+			'1.0.7',
 			true
 		);
 		wp_localize_script( 'shipday-delivery-fee', 'shipdayFeeData', [

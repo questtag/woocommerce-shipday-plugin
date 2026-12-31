@@ -126,9 +126,11 @@ try {
         array( 'block', 'Pickup', 'flat_rate', 'pickup' ),
         array( 'block', 'Pickup', 'pickup_location', 'pickup' ),
         array( 'block', 'Delivery', 'flat_rate', 'delivery' ),
+        array( 'block', 'Delivery', 'pickup_location', 'delivery' ),
         array( 'classic', 'Pickup', 'flat_rate', 'pickup' ),
         array( 'classic', 'Delivery', 'local_pickup', 'delivery' ),
         array( 'none', '', 'local_pickup', 'pickup' ),
+        array( 'none', '', 'pickup_location', 'pickup' ),
         array( 'none', '', 'flat_rate', 'delivery' ),
     );
     foreach ( $cases as list( $checkout, $type, $method, $expected ) ) {

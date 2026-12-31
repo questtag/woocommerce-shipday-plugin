@@ -201,8 +201,8 @@
                 return false;
             }
             var settings = (cart.extensions && cart.extensions.shipday_woo_delivery) || {};
-            if (settings.shipday_order_type === 'Pickup') {
-                return true;
+            if (settings.shipday_order_type) {
+                return settings.shipday_order_type === 'Pickup';
             }
             (cart.shippingRates || []).forEach(function (shippingPackage) {
                 (shippingPackage.shipping_rates || []).forEach(function (rate) {
