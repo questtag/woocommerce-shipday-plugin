@@ -78,6 +78,21 @@ function get_shipday_order_manager() {
 	return shipday_handle_null($key);
 }
 
+/** WCFM reports products without a vendor (admin products) with an empty store ID. */
+function shipday_is_wcfm_admin_store( $store_id ) {
+	return empty( $store_id );
+}
+
+/** Returns the Shipday API key for a WCFM store, or '' when the vendor has not saved one. */
+function shipday_get_wcfm_api_key( $store_id ) {
+	if ( 'admin_manage' === get_shipday_order_manager() || shipday_is_wcfm_admin_store( $store_id ) ) {
+		return get_shipday_api_key();
+	}
+	// The meta is an empty string for vendors who never saved their settings.
+	$vendor_data = get_user_meta( $store_id, 'wcfmmp_profile_settings', true );
+	return $vendor_data['shipday']['api_key'] ?? '';
+}
+
 /** Detect Dokan parent orders through WooCommerce so HPOS is supported. */
 function shipday_dokan_has_suborders( $order ) {
 	if ( wc_string_to_bool( $order->get_meta( 'has_sub_order', true ) ) ) {

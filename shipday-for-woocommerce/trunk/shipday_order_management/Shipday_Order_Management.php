@@ -61,7 +61,18 @@ class Shipday_Order_Management {
         send_cancel_payload($payload);
     }
 
+	// Runs during checkout, so nothing thrown here may reach the customer. Throwable also
+	// covers PHP errors, which are not Exceptions.
 	public static function process_and_send($order_id) {
+        try {
+            self::send_order($order_id);
+        } catch (Throwable $error) {
+            self::unregister_as_posted($order_id);
+            shipday_logger('error', $order_id.': Order was not sent to Shipday : '.$error->getMessage());
+        }
+	}
+
+	private static function send_order($order_id) {
         if ( is_plugin_active( 'dokan-lite/dokan.php' ) && shipday_should_skip_dokan_order( wc_get_order( $order_id ) ) ) {
             return;
         }
@@ -76,7 +87,7 @@ class Shipday_Order_Management {
                 self::register_as_posted($order_id);
                 return;
             //}
-        } catch (Exception $exception) {
+        } catch (Throwable $exception) {
             shipday_logger('error', 'New webhook failed : '.$exception->getMessage());
         }
 
@@ -116,7 +127,7 @@ class Shipday_Order_Management {
         
         try {
             $payloads = $order_data_object->get_payloads();
-        } catch (Exception $exception) {
+        } catch (Throwable $exception) {
             shipday_logger('error', $order_id.': Shipday Order Management Process get_payloads failed');
         }
         
@@ -128,7 +139,7 @@ class Shipday_Order_Management {
                 shipday_logger('info', $order_id.': Sending delivery order to Shipday delivery API');
                 $success = shipday_post_orders($payloads);
             }
-        } catch (Exception $exception) {
+        } catch (Throwable $exception) {
             shipday_logger('info', $order_id.': Shipday Order Management Process post sending failed for ' . $order_type . ' order');
         }
         
